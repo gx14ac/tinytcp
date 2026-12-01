@@ -579,7 +579,11 @@ pub fn FullStackFull(comptime max_conns: usize, comptime cfg: tcp_connection.Con
                 }
             }
 
-            // No match, send RST
+            // No match: a reset, unless it is one. A reset is never
+            // answered (RFC 9293 §3.10.7.1): two stacks that have both
+            // let the connection go would otherwise send each other one
+            // for every one they hear, for ever.
+            if (flags.rst) return .none;
             self.sendRst(dst_addr, dst_port, src_addr, src_port, seg_ack, seg_seq +% @as(u32, @intCast(payload.len)) +% @as(u32, if (flags.syn) 1 else 0));
             return .none;
         }
@@ -3152,6 +3156,21 @@ test "FullStack: RST for unknown connection" {
     const rst_raw = link_ep.readOutbound(&out_buf).?;
     const rst = parseTcpFromRaw(rst_raw).?;
     try testing.expect(rst.flags.rst);
+}
+
+test "FullStack: a reset for a connection it does not have goes unanswered" {
+    var link_ep = link_mod.ChannelEndpoint.init();
+    var stack = FullStack(16).init(&link_ep, .{ 10, 0, 0, 1 });
+
+    // The two a peer that has let the connection go sends: RST, and RST
+    // with ACK, the one a reset for a segment that carried an ACK has.
+    var pkt_buf: [128]u8 = undefined;
+    const rst_len = buildTcpPacket(.{ 10, 0, 0, 2 }, 5000, .{ 10, 0, 0, 1 }, 9999, 1000, 0, .{ .rst = true }, 0, "", &pkt_buf);
+    _ = stack.injectPacket(0, pkt_buf[0..rst_len]);
+    const rst_ack_len = buildTcpPacket(.{ 10, 0, 0, 2 }, 5001, .{ 10, 0, 0, 1 }, 22, 1000, 2000, .{ .rst = true, .ack = true }, 0, "", &pkt_buf);
+    _ = stack.injectPacket(0, pkt_buf[0..rst_ack_len]);
+
+    try testing.expectEqual(@as(usize, 0), link_ep.outboundCount());
 }
 
 test "FullStack: ICMP echo reply" {
