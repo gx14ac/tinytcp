@@ -60,6 +60,13 @@ pub fn Demuxer(comptime max_connected: usize, comptime max_listeners: usize) typ
     return struct {
         const Self = @This();
 
+        /// Where a probe for a key with this hash starts. The hash is 64
+        /// bits on every target; an index is a usize, 32 bits on wasm32
+        /// and riscv32.
+        fn slot(h: u64, comptime n: usize) usize {
+            return @intCast(h % n);
+        }
+
         /// Connected sockets: 4-tuple → endpoint.
         connected_keys: [max_connected]FourTuple = undefined,
         connected_vals: [max_connected]EndpointId = undefined,
@@ -80,7 +87,7 @@ pub fn Demuxer(comptime max_connected: usize, comptime max_listeners: usize) typ
         pub fn registerConnected(self: *Self, key: FourTuple, ep_id: EndpointId) bool {
             if (self.connected_count >= max_connected) return false;
             // Find empty slot (linear probe)
-            const start = key.hash() % max_connected;
+            const start = slot(key.hash(), max_connected);
             var i = start;
             while (true) {
                 if (!self.connected_used[i]) {
@@ -97,7 +104,7 @@ pub fn Demuxer(comptime max_connected: usize, comptime max_listeners: usize) typ
 
         /// Unregister a connected endpoint.
         pub fn unregisterConnected(self: *Self, key: FourTuple) bool {
-            const start = key.hash() % max_connected;
+            const start = slot(key.hash(), max_connected);
             var i = start;
             while (true) {
                 if (self.connected_used[i] and self.connected_keys[i].eql(key)) {
@@ -114,7 +121,7 @@ pub fn Demuxer(comptime max_connected: usize, comptime max_listeners: usize) typ
         /// Register a listening endpoint (2-tuple match).
         pub fn registerListener(self: *Self, key: ListenKey, ep_id: EndpointId) bool {
             if (self.listener_count >= max_listeners) return false;
-            const start = key.hash() % max_listeners;
+            const start = slot(key.hash(), max_listeners);
             var i = start;
             while (true) {
                 if (!self.listener_used[i]) {
@@ -131,7 +138,7 @@ pub fn Demuxer(comptime max_connected: usize, comptime max_listeners: usize) typ
 
         /// Unregister a listener.
         pub fn unregisterListener(self: *Self, key: ListenKey) bool {
-            const start = key.hash() % max_listeners;
+            const start = slot(key.hash(), max_listeners);
             var i = start;
             while (true) {
                 if (self.listener_used[i] and self.listener_keys[i].eql(key)) {
@@ -148,7 +155,7 @@ pub fn Demuxer(comptime max_connected: usize, comptime max_listeners: usize) typ
         /// Look up endpoint for a packet. First tries 4-tuple, then 2-tuple (listener).
         pub fn lookup(self: *const Self, tuple: FourTuple) ?EndpointId {
             // Try connected (4-tuple exact match)
-            const c_start = tuple.hash() % max_connected;
+            const c_start = slot(tuple.hash(), max_connected);
             var i = c_start;
             while (true) {
                 if (self.connected_used[i] and self.connected_keys[i].eql(tuple)) {
@@ -161,7 +168,7 @@ pub fn Demuxer(comptime max_connected: usize, comptime max_listeners: usize) typ
 
             // Try listener (protocol + dst_port only)
             const listen_key = ListenKey{ .port = tuple.dst_port, .protocol = tuple.protocol };
-            const l_start = listen_key.hash() % max_listeners;
+            const l_start = slot(listen_key.hash(), max_listeners);
             var j = l_start;
             while (true) {
                 if (self.listener_used[j] and self.listener_keys[j].eql(listen_key)) {
